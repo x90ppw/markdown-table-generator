@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Markdown Table Generator</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 900px; margin: 0 auto; padding: 24px 16px; color: #1f2937; background: #f9fafb; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  p.sub { color: #6b7280; margin: 0 0 20px; }
+  label { font-weight: 600; display: block; margin: 16px 0 6px; }
+  textarea, pre { width: 100%; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 14px; }
+  textarea { min-height: 160px; padding: 12px; resize: vertical; }
+  pre { padding: 12px; white-space: pre-wrap; word-break: break-all; min-height: 120px; margin: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { margin: 0; font-size: 13px; color: #4b5563; }
+  select, input[type="checkbox"] { accent-color: #2563eb; }
+  select { padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; }
+  button { background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 10px 18px; font-size: 15px; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #fff; color: #1f2937; border: 1px solid #d1d5db; }
+  button.secondary:hover { background: #f3f4f6; }
+  .actions { display: flex; gap: 10px; margin: 16px 0; flex-wrap: wrap; }
+  #status { color: #059669; font-size: 14px; min-height: 20px; }
+  table.preview { border-collapse: collapse; width: 100%; background: #fff; margin-top: 8px; }
+  table.preview th, table.preview td { border: 1px solid #d1d5db; padding: 8px 12px; text-align: left; }
+  table.preview th { background: #f3f4f6; }
+  .hint { font-size: 13px; color: #6b7280; font-weight: 400; }
+</style>
+</head>
+<body>
+<h1>Markdown Table Generator</h1>
+<p class="sub">Paste tab- or comma-separated data, get a clean Markdown table. No data leaves your browser.</p>
+
+<label for="input">Your data <span class="hint">(first row = header; tabs, commas or semicolons as separators)</span></label>
+<textarea id="input" placeholder="Name	Age	City&#10;Ada	36	London&#10;Grace	28	New York" spellcheck="false"></textarea>
+
+<div class="row">
+  <div class="field">
+    <label for="separator">Separator</label>
+    <select id="separator">
+      <option value="auto" selected>Auto-detect</option>
+      <option value="tab">Tab</option>
+      <option value="comma">Comma</option>
+      <option value="semicolon">Semicolon</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="align">Alignment</label>
+    <select id="align">
+      <option value="left" selected>Left</option>
+      <option value="center">Center</option>
+      <option value="right">Right</option>
+    </select>
+  </div>
+  <div class="field">
+    <label><input type="checkbox" id="header" checked> First row is header</label>
+  </div>
+  <div class="field">
+    <label><input type="checkbox" id="pad" checked> Pad cells evenly</label>
+  </div>
+</div>
+
+<div class="actions">
+  <button id="generate">Generate Markdown</button>
+  <button id="copy" class="secondary">Copy Markdown</button>
+  <button id="sample" class="secondary">Load sample</button>
+</div>
+
+<label>Markdown output</label>
+<pre id="output">Click "Generate Markdown" to see the result.</pre>
+<p id="status"></p>
+
+<label>Preview</label>
+<div id="preview"><p class="hint">The rendered table will appear here.</p></div>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+function splitLine(line, sep) {
+  if (sep === "tab") return line.split("\t");
+  if (sep === "comma") return splitCSV(line, ",");
+  if (sep === "semicolon") return splitCSV(line, ";");
+  // auto-detect: prefer tab, then the separator that appears most on this line
+  if (line.includes("\t")) return line.split("\t");
+  const commas = (line.match(/,/g) || []).length;
+  const semis = (line.match(/;/g) || []).length;
+  if (commas === 0 && semis === 0) return [line];
+  return splitCSV(line, commas >= semis ? "," : ";");
+}
+
+// Minimal CSV splitter that respects double-quoted fields.
+function splitCSV(line, sep) {
+  const cells = [];
+  let cur = "", inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQuotes = !inQuotes;
+    } else if (ch === sep && !inQuotes) {
+      cells.push(cur); cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells.map((c) => c.trim());
+}
+
+function escapeCell(text) {
+  return String(text).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+}
+
+function generate() {
+  const raw = $("input").value.replace(/\r\n/g, "\n").trimEnd();
+  const status = $("status");
+  if (!raw) {
+    $("output").textContent = "Paste some data first.";
+    $("preview").innerHTML = "";
+    status.textContent = "";
+    return;
+  }
+  const sep = $("separator").value;
+  const rows = raw.split("\n").filter((l) => l.trim() !== "").map((l) => splitLine(l, sep));
+  const width = Math.max(...rows.map((r) => r.length));
+  const grid = rows.map((r) => {
+    const row = r.map(escapeCell);
+    while (row.length < width) row.push("");
+    return row;
+  });
+
+  const hasHeader = $("header").checked;
+  const align = $("align").value;
+  const pad = $("pad").checked;
+
+  const alignMark = align === "center" ? ":---:" : align === "right" ? "---:" : "---";
+  let colWidths;
+  if (pad) {
+    colWidths = grid[0].map((_, c) =>
+      Math.max(...grid.map((r) => r[c].length), alignMark.length));
+  } else {
+    colWidths = grid[0].map(() => alignMark.length);
+  }
+  const cell = (text, c) => pad ? " " + text.padEnd(colWidths[c]) + " " : " " + text + " ";
+  const divider = "|" + colWidths.map((w) => {
+    if (align === "center") return ":" + "-".repeat(Math.max(w - 2, 1)) + ":";
+    if (align === "right") return "-".repeat(Math.max(w - 1, 1)) + ":";
+    return "-".repeat(w);
+  }).join("|") + "|";
+
+  const lines = [];
+  const start = hasHeader ? 0 : -1;
+  if (hasHeader) {
+    lines.push("|" + grid[0].map((c, i) => cell(c, i)).join("|") + "|");
+    lines.push(divider);
+    for (let r = 1; r < grid.length; r++) {
+      lines.push("|" + grid[r].map((c, i) => cell(c, i)).join("|") + "|");
+    }
+  } else {
+    const headerRow = grid[0].map((_, i) => "Column " + (i + 1));
+    lines.push("|" + headerRow.map((c, i) => cell(c, i)).join("|") + "|");
+    lines.push(divider);
+    for (const r of grid) {
+      lines.push("|" + r.map((c, i) => cell(c, i)).join("|") + "|");
+    }
+  }
+  void start;
+  const md = lines.join("\n");
+  $("output").textContent = md;
+  renderPreview(grid, hasHeader, align);
+  status.textContent = `Done — ${grid.length} row(s), ${width} column(s).`;
+}
+
+function renderPreview(grid, hasHeader, align) {
+  const table = document.createElement("table");
+  table.className = "preview";
+  const alignStyle = align === "center" ? "center" : align === "right" ? "right" : "left";
+  const bodyRows = hasHeader ? grid.slice(1) : grid;
+  if (hasHeader) {
+    const thead = document.createElement("thead");
+    const tr = document.createElement("tr");
+    for (const c of grid[0]) {
+      const th = document.createElement("th");
+      th.textContent = c; th.style.textAlign = alignStyle;
+      tr.appendChild(th);
+    }
+    thead.appendChild(tr);
+    table.appendChild(thead);
+  }
+  const tbody = document.createElement("tbody");
+  for (const row of bodyRows) {
+    const tr = document.createElement("tr");
+    for (const c of row) {
+      const td = document.createElement("td");
+      td.textContent = c; td.style.textAlign = alignStyle;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  const preview = $("preview");
+  preview.innerHTML = "";
+  preview.appendChild(table);
+}
+
+async function copyOutput() {
+  const text = $("output").textContent;
+  if (!text || text.startsWith("Click") || text.startsWith("Paste")) {
+    $("status").textContent = "Nothing to copy yet — generate a table first.";
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    $("status").textContent = "Copied to clipboard.";
+  } catch (e) {
+    const range = document.createRange();
+    range.selectNodeContents($("output"));
+    const sel = window.getSelection();
+    sel.removeAllRanges(); sel.addRange(range);
+    document.execCommand("copy");
+    sel.removeAllRanges();
+    $("status").textContent = "Copied to clipboard.";
+  }
+}
+
+$("generate").addEventListener("click", generate);
+$("copy").addEventListener("click", copyOutput);
+$("sample").addEventListener("click", () => {
+  $("input").value = "Language\tYear\tCreator\nPython\t1991\tGuido van Rossum\nJavaScript\t1995\tBrendan Eich\nRust\t2010\tGraydon Hoare";
+  generate();
+});
+["separator", "align", "header", "pad"].forEach((id) =>
+  $(id).addEventListener("change", () => { if ($("input").value.trim()) generate(); }));
+$("input").addEventListener("input", () => { if ($("input").value.trim()) generate(); });
+</script>
+</body>
+</html>
